@@ -31,12 +31,16 @@ const App = struct {
         const app = try gpa.create(App);
         errdefer gpa.destroy(app);
         const cfg = fetch.configFromEnv();
-        app.* = .{
-            .gpa = gpa,
-            .io = io,
-            .backend = fetch.Backend.init(gpa, io, cfg),
-            .world = tiles.World.initCenteredOnShinSapporo(),
-        };
+        // Initialise fields in place — World is multi-MB (tile pixel slots).
+        app.gpa = gpa;
+        app.io = io;
+        app.backend = fetch.Backend.init(gpa, io, cfg);
+        app.world = .{};
+        app.running = true;
+        app.dragging = false;
+        app.last_mx = 0;
+        app.last_my = 0;
+        app.world.initCenteredOnShinSapporo();
         app.world.backend = &app.backend;
         app.world.syncDemand();
         registerHarness(app);
@@ -64,8 +68,8 @@ const App = struct {
                     .RIGHT => self.world.panTiles(1, 0),
                     .UP => self.world.panTiles(0, -1),
                     .DOWN => self.world.panTiles(0, 1),
-                    .KP_ADD => self.zoomAtCenter(1),
-                    .KP_SUBTRACT => self.zoomAtCenter(-1),
+                    .KP_ADD => self.zoomAtCenter(1.0),
+                    .KP_SUBTRACT => self.zoomAtCenter(-1.0),
                     else => {},
                 },
                 .mouse_down => |m| {
@@ -88,8 +92,9 @@ const App = struct {
                     }
                 },
                 .mouse_scroll => |s| {
-                    // dy > 0 typically scroll up → zoom in.
-                    const dz: i32 = if (s.dy > 0) 1 else if (s.dy < 0) -1 else 0;
+                    // Fractional zoom: one notch ≈ 1/4 level so tiles stretch between integer z.
+                    const step: f64 = 0.25;
+                    const dz: f64 = if (s.dy > 0) step else if (s.dy < 0) -step else 0;
                     if (dz != 0) {
                         const mx = s.x;
                         const my = s.y;
@@ -117,7 +122,7 @@ const App = struct {
         return self.running;
     }
 
-    fn zoomAtCenter(self: *App, dz: i32) void {
+    fn zoomAtCenter(self: *App, dz: f64) void {
         self.world.zoomBy(dz, @as(f64, @floatFromInt(draw.MAP_W)) / 2.0, @as(f64, @floatFromInt(draw.MAP_H)) / 2.0);
     }
 };
@@ -155,10 +160,10 @@ fn registerHarness(app: *App) void {
     platform.registerAction(.{
         .name = "zoom",
         .ctx = app,
-        .args = &.{.{ .name = "dz", .kind = "int" }},
+        .args = &.{.{ .name = "dz", .kind = "float" }},
         .network_policy = .local_only,
         .run = runZoom,
-        .desc = "zoom by dz steps about map centre",
+        .desc = "zoom by dz (float) about map centre",
     });
     platform.registerAction(.{
         .name = "fault",
@@ -192,7 +197,7 @@ fn digestTiles(ctx: *anyopaque, buf: []u8) []const u8 {
         .fake => "fake",
         .https => "https",
     };
-    return std.fmt.bufPrint(buf, "needed={d} queued={d} inflight={d} arriving={d} ready={d} failed={d} zoom={d} lon={d:.4} lat={d:.4} mode={s} offline={d} queue={s}", .{
+    return std.fmt.bufPrint(buf, "needed={d} queued={d} inflight={d} arriving={d} ready={d} failed={d} zoom={d:.2} demand={d} lon={d:.4} lat={d:.4} mode={s} offline={d} queue={s}", .{
         c.needed,
         c.queued,
         c.inflight,
@@ -200,6 +205,7 @@ fn digestTiles(ctx: *anyopaque, buf: []u8) []const u8 {
         c.ready,
         c.failed,
         app.world.zoom,
+        app.world.demandZoom(),
         ll.lon,
         ll.lat,
         mode,
@@ -216,7 +222,7 @@ fn runPan(ctx: *anyopaque, args: []const u8, buf: []u8) ![]const u8 {
     const dx = std.fmt.parseInt(i32, dx_s, 10) catch return error.InvalidArgument;
     const dy = std.fmt.parseInt(i32, dy_s, 10) catch return error.InvalidArgument;
     app.world.panTiles(dx, dy);
-    return std.fmt.bufPrint(buf, "ok zoom={d}", .{app.world.zoom}) catch error.BufferTooSmall;
+    return std.fmt.bufPrint(buf, "ok zoom={d:.2}", .{app.world.zoom}) catch error.BufferTooSmall;
 }
 
 fn runPanPx(ctx: *anyopaque, args: []const u8, buf: []u8) ![]const u8 {
@@ -233,9 +239,9 @@ fn runPanPx(ctx: *anyopaque, args: []const u8, buf: []u8) ![]const u8 {
 fn runZoom(ctx: *anyopaque, args: []const u8, buf: []u8) ![]const u8 {
     const app: *App = @ptrCast(@alignCast(ctx));
     const dz_s = std.mem.trim(u8, args, " \t\r\n");
-    const dz = std.fmt.parseInt(i32, dz_s, 10) catch return error.InvalidArgument;
+    const dz = std.fmt.parseFloat(f64, dz_s) catch return error.InvalidArgument;
     app.zoomAtCenter(dz);
-    return std.fmt.bufPrint(buf, "ok zoom={d}", .{app.world.zoom}) catch error.BufferTooSmall;
+    return std.fmt.bufPrint(buf, "ok zoom={d:.2}", .{app.world.zoom}) catch error.BufferTooSmall;
 }
 
 fn runFault(ctx: *anyopaque, args: []const u8, buf: []u8) ![]const u8 {

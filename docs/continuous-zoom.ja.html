@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>map-client — 連続ズーム</title>
+<style>
+  :root {
+    --bg: #12141a;
+    --panel: #1a1c22;
+    --text: #e8e6e0;
+    --muted: #9a9a92;
+    --accent: #5a9fbf;
+    --warn: #e8a040;
+    --line: #2e323a;
+    --code: #0e1014;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font: 16px/1.7 "Hiragino Sans", "Noto Sans JP", "Segoe UI", system-ui, sans-serif;
+    color: var(--text);
+    background:
+      radial-gradient(1200px 600px at 10% -10%, #1e3a48 0%, transparent 55%),
+      radial-gradient(900px 500px at 100% 0%, #3a2a18 0%, transparent 50%),
+      var(--bg);
+  }
+  main {
+    max-width: 720px;
+    margin: 0 auto;
+    padding: 2.5rem 1.25rem 4rem;
+  }
+  h1 { font-size: 1.85rem; letter-spacing: -0.02em; margin: 0 0 0.35rem; }
+  h2 { font-size: 1.2rem; margin: 2rem 0 0.6rem; border-bottom: 1px solid var(--line); padding-bottom: 0.35rem; }
+  p, li { color: var(--text); }
+  .lead { color: var(--muted); font-size: 1.05rem; margin: 0 0 1.5rem; }
+  .meta { color: var(--muted); font-size: 0.9rem; margin-bottom: 1.75rem; }
+  a { color: var(--accent); }
+  code, pre {
+    font-family: "IBM Plex Mono", "SF Mono", ui-monospace, monospace;
+    font-size: 0.88em;
+  }
+  code { background: var(--code); padding: 0.1em 0.35em; border-radius: 3px; }
+  pre {
+    background: var(--code);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    padding: 0.9rem 1rem;
+    overflow-x: auto;
+  }
+  figure {
+    margin: 1.25rem 0;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    padding: 0.75rem;
+  }
+  figure img { display: block; width: 100%; height: auto; border-radius: 4px; }
+  figcaption { color: var(--muted); font-size: 0.88rem; margin-top: 0.55rem; }
+  ul, ol { padding-left: 1.2rem; }
+  .pill {
+    display: inline-block;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    padding: 0.15rem 0.65rem;
+    font-size: 0.8rem;
+    color: var(--muted);
+    margin-right: 0.35rem;
+  }
+  .pill.warn { border-color: #5a4030; color: var(--warn); }
+  .pill.ok { border-color: #2a4a58; color: var(--accent); }
+</style>
+</head>
+<body>
+<main>
+  <p class="meta">
+    <a href="../README.ja.md">README（日本語）</a> ·
+    <a href="index.md">docs/</a> ·
+    <a href="continuous-zoom.html">English</a>
+  </p>
+  <h1>連続ズーム</h1>
+  <p class="lead">
+    OSM タイルは整数 z のまま、カメラだけ連続にする。旧タイルを伸ばして下地にし、
+    次 z の待ちスピナーを重ね、不要になったキューは通信に出さない。
+  </p>
+  <p>
+    <span class="pill ok">camera zoom: f64</span>
+    <span class="pill ok">tile z: 整数</span>
+    <span class="pill warn">ホットパス: フレーム毎 stretch blit</span>
+  </p>
+
+  <figure>
+    <img src="zoom.gif" alt="ズーム 14 から 15 への連続アニメ">
+    <figcaption>ズーム 14→15。下地が伸び、その上に z15 のスピナーと FIFO キューが見える。</figcaption>
+  </figure>
+
+  <h2>なぜ必要か</h2>
+  <p>
+    ラスタタイル API は整数の <code>z/x/y</code> しか返さない。
+    <code>z → z+1</code> でキャッシュを全捨てすると画面がいったん空になり、取り直しになる。
+    Google Maps 系の UI はカメラを連続にし、手元の画素を拡大／縮小して見せつつ、詳細タイルを待つ。
+  </p>
+
+  <h2>カメラと demand</h2>
+  <ul>
+    <li><strong>カメラズーム</strong>（<code>World.zoom: f64</code>）— 連続。ホイールは約 1/4 段、キーパッドは ±1。</li>
+    <li><strong>cover zoom</strong> — <code>floor(zoom)</code>。この整数 z の ready タイルが下地。</li>
+    <li><strong>demand zoom</strong> — ちょうど整数ならその z。途中なら <code>ceil(zoom)</code>（拡大中の「次の詳細」）。</li>
+  </ul>
+  <pre>scale(tile) = 2^(camera_zoom − tile.z)
+screen_rect = tile_xy * TILE_PX * scale − camera</pre>
+  <p>
+    <code>zoom = 14.25</code> のとき cover は 14、demand は 15。
+    ready な z14 は約 1.19 倍で描かれ、足りない z15 マスにはその上に待ちスピナーが乗る。
+  </p>
+
+  <figure>
+    <img src="zoom_fractional.png" alt="ズーム 14.25 の静止画">
+    <figcaption>z=14.25 / demand=15。伸ばした下地＋スピナー格子＋キュー。</figcaption>
+  </figure>
+
+  <h2>描画パス</h2>
+  <ol>
+    <li>ready / arriving を z 昇順（親が下）で nearest-neighbour stretch blit。</li>
+    <li>demand z のオーバーレイだけ（queued / inflight スピナー、failed）。下地を塗りつぶさない。</li>
+  </ol>
+
+  <h2>キャッシュ保持と eviction</h2>
+  <p>
+    ズームしてもスロット表は消さない。ready はメモリが逼迫するまで残す。
+    eviction は画面外・遠い z を優先し、画面に掛かっている ready は落とさない
+    （少数ズーム中に下地が消えないようにする）。
+  </p>
+  <p>スロット数は 128（少数ズーム時の demand 格子＋保持分）。</p>
+
+  <h2>キュー: 不要なら通信しない</h2>
+  <ul>
+    <li>ズーム／パンのたび: <code>pruneQueue</code> で <code>isDemanded</code> でない id を落とす。</li>
+    <li>dequeue / <code>backend.start</code> 直前: 需要が外れていればスキップして queued スロットを空ける。</li>
+  </ul>
+  <p>
+    飛行中に需要外になったジョブは abandon し、誰も見ないタイルの完了を待たない。
+  </p>
+
+  <h2>ホットパス</h2>
+  <ul>
+    <li>フレーム毎: 可視 ready の stretch blit（≤128）＋ demand オーバーレイ＋ HUD。</li>
+    <li>フレームループ内アロケーションなし。HTTPS と PNG 復号はワーカー。</li>
+    <li>取得は厳格な直列 FIFO（キュー帯が観察しやすい）。</li>
+  </ul>
+
+  <h2>GIF の再撮影</h2>
+  <pre>MAP_CLIENT_MODE=https MAP_CLIENT_CACHE=.tile-cache \
+  KNGN_HARNESS_SCRIPT=scripts/capture-zoom-gif.txt \
+  KNGN_HARNESS_OUT=. \
+  direnv exec ../kngn zig build run</pre>
+
+  <p class="meta" style="margin-top:2.5rem">
+    地図データ © OpenStreetMap contributors · <a href="https://github.com/gamako/kngn">kngn</a> 上のアプリ
+  </p>
+</main>
+</body>
+</html>

@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>map-client — continuous zoom</title>
+<style>
+  :root {
+    --bg: #12141a;
+    --panel: #1a1c22;
+    --text: #e8e6e0;
+    --muted: #9a9a92;
+    --accent: #5a9fbf;
+    --warn: #e8a040;
+    --line: #2e323a;
+    --code: #0e1014;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font: 16px/1.55 "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+    color: var(--text);
+    background:
+      radial-gradient(1200px 600px at 10% -10%, #1e3a48 0%, transparent 55%),
+      radial-gradient(900px 500px at 100% 0%, #3a2a18 0%, transparent 50%),
+      var(--bg);
+  }
+  main {
+    max-width: 720px;
+    margin: 0 auto;
+    padding: 2.5rem 1.25rem 4rem;
+  }
+  h1 { font-size: 1.85rem; letter-spacing: -0.02em; margin: 0 0 0.35rem; }
+  h2 { font-size: 1.2rem; margin: 2rem 0 0.6rem; border-bottom: 1px solid var(--line); padding-bottom: 0.35rem; }
+  p, li { color: var(--text); }
+  .lead { color: var(--muted); font-size: 1.05rem; margin: 0 0 1.5rem; }
+  .meta { color: var(--muted); font-size: 0.9rem; margin-bottom: 1.75rem; }
+  a { color: var(--accent); }
+  code, pre {
+    font-family: "IBM Plex Mono", "SF Mono", ui-monospace, monospace;
+    font-size: 0.88em;
+  }
+  code { background: var(--code); padding: 0.1em 0.35em; border-radius: 3px; }
+  pre {
+    background: var(--code);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    padding: 0.9rem 1rem;
+    overflow-x: auto;
+  }
+  figure {
+    margin: 1.25rem 0;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    padding: 0.75rem;
+  }
+  figure img { display: block; width: 100%; height: auto; border-radius: 4px; }
+  figcaption { color: var(--muted); font-size: 0.88rem; margin-top: 0.55rem; }
+  .grid { display: grid; gap: 0.75rem; }
+  @media (min-width: 640px) { .grid.two { grid-template-columns: 1fr 1fr; } }
+  ul { padding-left: 1.2rem; }
+  .pill {
+    display: inline-block;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    padding: 0.15rem 0.65rem;
+    font-size: 0.8rem;
+    color: var(--muted);
+    margin-right: 0.35rem;
+  }
+  .pill.warn { border-color: #5a4030; color: var(--warn); }
+  .pill.ok { border-color: #2a4a58; color: var(--accent); }
+</style>
+</head>
+<body>
+<main>
+  <p class="meta">
+    <a href="../README.md">README</a> ·
+    <a href="index.md">docs/</a> ·
+    <a href="continuous-zoom.ja.html">日本語</a>
+  </p>
+  <h1>Continuous zoom</h1>
+  <p class="lead">
+    How map-client keeps a continuous camera while OSM tiles stay on integer zoom
+    levels — with underlay stretch, demand-z spinners, and a prune-before-fetch queue.
+  </p>
+  <p>
+    <span class="pill ok">camera zoom: f64</span>
+    <span class="pill ok">tile z: integer</span>
+    <span class="pill warn">hot path: per-frame stretch blit</span>
+  </p>
+
+  <figure>
+    <img src="zoom.gif" alt="Fractional zoom animation from 14 to 15">
+    <figcaption>Zoom 14 → 15: underlay stretches; z15 spinners and FIFO chips appear on top.</figcaption>
+  </figure>
+
+  <h2>Problem</h2>
+  <p>
+    Raster tile APIs only serve integer <code>z/x/y</code>. A naïve client that jumps
+    <code>z → z+1</code> and clears the cache feels like a hard cut: the map blanks,
+    then refills. Google Maps–style UIs keep the camera continuous and draw whatever
+    pixels they already have, scaled, until finer tiles arrive.
+  </p>
+
+  <h2>Camera vs demand</h2>
+  <ul>
+    <li><strong>Camera zoom</strong> (<code>World.zoom: f64</code>) — continuous. Scroll moves by ~¼ level; keypad ±1.</li>
+    <li><strong>Cover zoom</strong> — <code>floor(zoom)</code>. Ready tiles at this level paint the underlay.</li>
+    <li><strong>Demand zoom</strong> — exact integer → that level; otherwise <code>ceil(zoom)</code> (the next detail while overzooming).</li>
+  </ul>
+  <pre>scale(tile) = 2^(camera_zoom − tile.z)
+screen_rect = tile_xy * TILE_PX * scale − camera</pre>
+  <p>
+    At <code>zoom = 14.25</code>, cover is 14 and demand is 15. A ready z14 tile draws at
+    ~1.19×; each missing z15 cell shows a wait spinner on top of that underlay.
+  </p>
+
+  <figure>
+    <img src="zoom_fractional.png" alt="Fractional zoom still at 14.25">
+    <figcaption>Static frame at z=14.25 / demand=15: stretched underlay + spinner grid + queue.</figcaption>
+  </figure>
+
+  <h2>Draw passes</h2>
+  <ol>
+    <li>Ready / arriving slots, sorted by ascending <code>z</code> (parents under children), nearest-neighbour stretch blit.</li>
+    <li>Demand-z overlays only: queued / inflight spinners and failed marks — <em>without</em> wiping the underlay fill.</li>
+  </ol>
+
+  <h2>Cache retention &amp; eviction</h2>
+  <p>
+    Zoom no longer clears the slot table. Ready tiles stay until memory pressure.
+    Eviction prefers off-screen or far-zoom slots and <strong>never</strong> drops a ready
+    tile whose scaled rect still intersects the viewport (so fractional zoom cannot
+    starve itself of underlay).
+  </p>
+  <p>Capacity is 128 slots (~viewport demand at mid-fraction plus retained neighbours).</p>
+
+  <h2>Queue: do not fetch the obsolete</h2>
+  <p>Two checks, both cheap:</p>
+  <ul>
+    <li>On every zoom / pan: <code>pruneQueue</code> drops ids that are not <code>isDemanded</code>.</li>
+    <li>At dequeue / before <code>backend.start</code>: skip if demand moved away; clear the queued slot.</li>
+  </ul>
+  <p>
+    In-flight jobs that leave the demand set are abandoned so the serial worker does
+    not finish a tile nobody will show.
+  </p>
+
+  <h2>Hot path</h2>
+  <ul>
+    <li>Per frame: stretch-blit ≤128 visible ready tiles + demand overlays + HUD.</li>
+    <li>No allocation in the frame loop. HTTPS + PNG decode stay on the fetch worker.</li>
+    <li>Fetch discipline remains <strong>strictly serial FIFO</strong> so the queue strip stays readable.</li>
+  </ul>
+
+  <h2>Reproduce the GIF</h2>
+  <pre>MAP_CLIENT_MODE=https MAP_CLIENT_CACHE=.tile-cache \
+  KNGN_HARNESS_SCRIPT=scripts/capture-zoom-gif.txt \
+  KNGN_HARNESS_OUT=. \
+  direnv exec ../kngn zig build run</pre>
+
+  <p class="meta" style="margin-top:2.5rem">
+    Map data © OpenStreetMap contributors · built on <a href="https://github.com/gamako/kngn">kngn</a>
+  </p>
+</main>
+</body>
+</html>

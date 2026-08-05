@@ -1,0 +1,28 @@
+# Capture fractional-zoom frames for docs/zoom.gif (offline cache preferred).
+digest tiles
+expect tiles contains zoom=14
+step 1
+step 900
+digest tiles
+expect tiles ready>0
+snapshot fb zoom_00.png
+action zoom 0.25
+step 2
+digest tiles
+snapshot fb zoom_01.png
+action zoom 0.25
+step 2
+snapshot fb zoom_02.png
+action zoom 0.25
+step 2
+snapshot fb zoom_03.png
+action zoom 0.25
+step 2
+snapshot fb zoom_04.png
+step 200
+digest tiles
+snapshot fb zoom_05.png
+step 400
+digest tiles
+snapshot fb zoom_06.png
+quit

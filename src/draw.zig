@@ -1,5 +1,6 @@
 //! Framebuffer drawing for the continuous map + fetch HUD.
-//! Hot path: fill32 background, then ≤SLOT_COUNT clipped tile blits / spinners.
+//! Hot path: fill32 background, then ≤SLOT_COUNT scaled tile blits / spinners.
+//! Ready tiles (any retained z) draw first as underlay; demand-z wait overlays on top.
 
 const std = @import("std");
 const kit = @import("kit");
@@ -37,14 +38,11 @@ pub fn draw(fb_pixels: []u32, fb_w: u32, fb_h: u32, world: *const tiles.World, f
     kit.pixelops.fill32(fb_pixels, BG);
     fillRect(fb_pixels, fb_w, fb_h, MAP_X, MAP_Y, MAP_W, MAP_H, MAP_EMPTY);
 
-    // Draw tiles in world order (by id) so overlaps are stable; clip to map rect.
-    for (&world.slots) |*s| {
-        if (s.state == .empty) continue;
-        const pos = world.tileScreenPos(s.id);
-        const x = MAP_X + @as(i32, @intFromFloat(@floor(pos.x)));
-        const y = MAP_Y + @as(i32, @intFromFloat(@floor(pos.y)));
-        drawSlotClipped(fb_pixels, fb_w, fb_h, x, y, s);
-    }
+    // Pass 1: ready / arriving tiles, low z under high z (overzoom underlay then detail).
+    drawReadyLayers(fb_pixels, fb_w, fb_h, world);
+
+    // Pass 2: demand-z wait overlays (spinners) on top of the stretched underlay.
+    drawDemandOverlays(fb_pixels, fb_w, fb_h, world);
 
     drawRectOutline(fb_pixels, fb_w, fb_h, MAP_X - 1, MAP_Y - 1, MAP_W + 2, MAP_H + 2, FRAME_OUTLINE);
     drawRectOutline(fb_pixels, fb_w, fb_h, MAP_X - 2, MAP_Y - 2, MAP_W + 4, MAP_H + 4, FRAME_OUTLINE);
@@ -54,65 +52,121 @@ pub fn draw(fb_pixels: []u32, fb_w: u32, fb_h: u32, world: *const tiles.World, f
     drawTinyText(fb_pixels, fb_w, fb_h, COUNTER_X, @as(i32, @intCast(WIN_H)) - 18, "(c) OpenStreetMap", TEXT);
 }
 
-fn drawSlotClipped(
-    pixels: []u32,
-    fb_w: u32,
-    fb_h: u32,
-    x: i32,
-    y: i32,
-    s: *const tiles.Slot,
-) void {
-    const tw: i32 = @intCast(tiles.TILE_PX);
-    const th: i32 = @intCast(tiles.TILE_PX);
-    // Reject fully outside map.
-    if (x + tw <= MAP_X or y + th <= MAP_Y or x >= MAP_X + MAP_W or y >= MAP_Y + MAP_H) return;
-
-    switch (s.state) {
-        .empty => {},
-        .queued => {
-            fillRectClipped(pixels, fb_w, fb_h, x, y, tw, th, MAP_EMPTY);
-            drawSpinner(pixels, fb_w, fb_h, x, y, tw, th, s.anim, QUEUED_SPINNER, 1);
-        },
-        .inflight => {
-            fillRectClipped(pixels, fb_w, fb_h, x, y, tw, th, MAP_EMPTY);
-            drawRectOutline(pixels, fb_w, fb_h, x + 2, y + 2, tw - 4, th - 4, INFLIGHT_BORDER);
-            drawSpinner(pixels, fb_w, fb_h, x, y, tw, th, s.anim, INFLIGHT_SPINNER, 3);
-        },
-        .arriving => {
-            const t = @as(f32, @floatFromInt(s.anim)) / @as(f32, @floatFromInt(tiles.ARRIVAL_FRAMES));
-            blitTileClipped(pixels, fb_w, fb_h, x, y, &s.pixels, t);
-        },
-        .ready => {
-            blitTileClipped(pixels, fb_w, fb_h, x, y, &s.pixels, 1.0);
-        },
-        .failed => {
-            fillRectClipped(pixels, fb_w, fb_h, x, y, tw, th, FAILED_FILL);
-            drawLine(pixels, fb_w, fb_h, x + 24, y + 24, x + tw - 24, y + th - 24, 0xFFFFFFFF);
-            drawLine(pixels, fb_w, fb_h, x + tw - 24, y + 24, x + 24, y + th - 24, 0xFFFFFFFF);
-        },
+fn drawReadyLayers(pixels: []u32, fb_w: u32, fb_h: u32, world: *const tiles.World) void {
+    // Collect indices of drawable image slots, sort by z ascending (stable for same z).
+    var idxs: [tiles.SLOT_COUNT]usize = undefined;
+    var n: usize = 0;
+    for (world.slots, 0..) |s, i| {
+        if (s.state == .ready or s.state == .arriving) {
+            idxs[n] = i;
+            n += 1;
+        }
+    }
+    var a: usize = 0;
+    while (a + 1 < n) : (a += 1) {
+        var b = a + 1;
+        while (b < n) : (b += 1) {
+            const za = world.slots[idxs[a]].id.z;
+            const zb = world.slots[idxs[b]].id.z;
+            if (zb < za or (zb == za and (world.slots[idxs[b]].id.y < world.slots[idxs[a]].id.y or
+                (world.slots[idxs[b]].id.y == world.slots[idxs[a]].id.y and world.slots[idxs[b]].id.x < world.slots[idxs[a]].id.x))))
+            {
+                const tmp = idxs[a];
+                idxs[a] = idxs[b];
+                idxs[b] = tmp;
+            }
+        }
+    }
+    var k: usize = 0;
+    while (k < n) : (k += 1) {
+        const s = &world.slots[idxs[k]];
+        const rect = world.tileScreenRect(s.id);
+        const alpha: f32 = if (s.state == .arriving)
+            @as(f32, @floatFromInt(s.anim)) / @as(f32, @floatFromInt(tiles.ARRIVAL_FRAMES))
+        else
+            1.0;
+        blitTileScaled(pixels, fb_w, fb_h, rect.x, rect.y, rect.w, rect.h, &s.pixels, alpha);
     }
 }
 
-fn blitTileClipped(
+fn drawDemandOverlays(pixels: []u32, fb_w: u32, fb_h: u32, world: *const tiles.World) void {
+    const demand = world.demandZoom();
+    for (&world.slots) |*s| {
+        if (s.id.z != demand) continue;
+        switch (s.state) {
+            .queued, .inflight, .failed => {},
+            else => continue,
+        }
+        const rect = world.tileScreenRect(s.id);
+        const x = MAP_X + @as(i32, @intFromFloat(@floor(rect.x)));
+        const y = MAP_Y + @as(i32, @intFromFloat(@floor(rect.y)));
+        const tw = @max(1, @as(i32, @intFromFloat(@ceil(rect.w))));
+        const th = @max(1, @as(i32, @intFromFloat(@ceil(rect.h))));
+        if (x + tw <= MAP_X or y + th <= MAP_Y or x >= MAP_X + MAP_W or y >= MAP_Y + MAP_H) continue;
+
+        switch (s.state) {
+            .queued => {
+                // Do not paint over underlay — spinner only.
+                drawSpinner(pixels, fb_w, fb_h, x, y, tw, th, s.anim, QUEUED_SPINNER, 1);
+            },
+            .inflight => {
+                drawRectOutline(pixels, fb_w, fb_h, x + 2, y + 2, tw - 4, th - 4, INFLIGHT_BORDER);
+                drawSpinner(pixels, fb_w, fb_h, x, y, tw, th, s.anim, INFLIGHT_SPINNER, 3);
+            },
+            .failed => {
+                fillRectClipped(pixels, fb_w, fb_h, x, y, tw, th, FAILED_FILL);
+                drawLine(pixels, fb_w, fb_h, x + tw / 5, y + th / 5, x + tw - tw / 5, y + th - th / 5, 0xFFFFFFFF);
+                drawLine(pixels, fb_w, fb_h, x + tw - tw / 5, y + th / 5, x + tw / 5, y + th - th / 5, 0xFFFFFFFF);
+            },
+            else => {},
+        }
+    }
+}
+
+/// Nearest-neighbour stretch of a TILE_PX² source into a screen rect (map-clipped).
+fn blitTileScaled(
     pixels: []u32,
     fb_w: u32,
     fb_h: u32,
-    x: i32,
-    y: i32,
+    dx: f64,
+    dy: f64,
+    dw: f64,
+    dh: f64,
     src: *const [tiles.TILE_PX * tiles.TILE_PX]u32,
     alpha_t: f32,
 ) void {
+    if (dw < 0.5 or dh < 0.5) return;
+    const x0 = MAP_X + @as(i32, @intFromFloat(@floor(dx)));
+    const y0 = MAP_Y + @as(i32, @intFromFloat(@floor(dy)));
+    const x1 = MAP_X + @as(i32, @intFromFloat(@ceil(dx + dw)));
+    const y1 = MAP_Y + @as(i32, @intFromFloat(@ceil(dy + dh)));
+    if (x1 <= MAP_X or y1 <= MAP_Y or x0 >= MAP_X + MAP_W or y0 >= MAP_Y + MAP_H) return;
+
     const a: u32 = @as(u32, @intFromFloat(@max(0.0, @min(1.0, alpha_t)) * 255.0));
-    var py: i32 = 0;
-    while (py < tiles.TILE_PX) : (py += 1) {
-        var px: i32 = 0;
-        while (px < tiles.TILE_PX) : (px += 1) {
-            const sx = x + px;
-            const sy = y + py;
-            if (sx < MAP_X or sy < MAP_Y or sx >= MAP_X + MAP_W or sy >= MAP_Y + MAP_H) continue;
-            const c = src[@intCast(py * @as(i32, @intCast(tiles.TILE_PX)) + px)];
-            const out = if (a >= 255) c else fadeOver(MAP_EMPTY, c, a);
-            put(pixels, fb_w, fb_h, sx, sy, out);
+    const tp: f64 = @floatFromInt(tiles.TILE_PX);
+    const map_x1 = MAP_X + MAP_W;
+    const map_y1 = MAP_Y + MAP_H;
+
+    var sy = @max(y0, MAP_Y);
+    const sy_end = @min(y1, map_y1);
+    while (sy < sy_end) : (sy += 1) {
+        const v = (@as(f64, @floatFromInt(sy - MAP_Y)) - dy) / dh;
+        if (v < 0 or v >= 1.0) continue;
+        const src_y: usize = @intFromFloat(@min(tp - 1.0, @floor(v * tp)));
+        var sx = @max(x0, MAP_X);
+        const sx_end = @min(x1, map_x1);
+        while (sx < sx_end) : (sx += 1) {
+            const u = (@as(f64, @floatFromInt(sx - MAP_X)) - dx) / dw;
+            if (u < 0 or u >= 1.0) continue;
+            const src_x: usize = @intFromFloat(@min(tp - 1.0, @floor(u * tp)));
+            const c = src[src_y * tiles.TILE_PX + src_x];
+            if (a >= 255) {
+                put(pixels, fb_w, fb_h, sx, sy, c);
+            } else {
+                const di = @as(usize, @intCast(sy)) * fb_w + @as(usize, @intCast(sx));
+                const dst = if (di < pixels.len) pixels[di] else MAP_EMPTY;
+                put(pixels, fb_w, fb_h, sx, sy, fadeOver(dst, c, a));
+            }
         }
     }
 }
@@ -217,8 +271,13 @@ fn drawCounters(pixels: []u32, fb_w: u32, fb_h: u32, world: *const tiles.World) 
     drawCounterLine(pixels, fb_w, fb_h, COUNTER_X, y, "failed", c.failed);
     y += 20;
     var buf: [48]u8 = undefined;
-    const zline = std.fmt.bufPrint(&buf, "zoom {d}", .{world.zoom}) catch "";
+    // Tiny font has no decimal point glyph width budget — show zoom*100 as z 1430 for 14.30.
+    const z_cents: i32 = @as(i32, @intFromFloat(@floor(world.zoom * 100.0 + 0.5)));
+    const zline = std.fmt.bufPrint(&buf, "z {d}.{d:0>2}", .{ @divTrunc(z_cents, 100), @mod(@abs(z_cents), 100) }) catch "";
     drawTinyText(pixels, fb_w, fb_h, COUNTER_X, y, zline, TEXT);
+    y += 14;
+    const dzline = std.fmt.bufPrint(&buf, "demand {d}", .{world.demandZoom()}) catch "";
+    drawTinyText(pixels, fb_w, fb_h, COUNTER_X, y, dzline, TEXT);
     y += 14;
     // Truncated lon/lat for the tiny font.
     const lon_i: i32 = @as(i32, @intFromFloat(@floor(ll.lon * 100.0)));
