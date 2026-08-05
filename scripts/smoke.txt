@@ -3,12 +3,12 @@ digest capabilities
 digest tiles
 step 1
 digest tiles
-# One tile: 20 spinner + 15 arrival. Midway should show inflight or arriving.
-step 25
+# One tile: 5 spinner + 10 arrival. Midway should show inflight or arriving.
+step 10
 digest tiles
 snapshot fb after_one.png
-# Settle the initial six in-frame tiles (6 × ~35 frames + headroom).
-step 250
+# Settle the initial six in-frame tiles (6 × ~15 frames + headroom).
+step 120
 digest tiles
 expect tiles ready=6
 snapshot fb settled.png

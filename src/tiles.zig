@@ -14,8 +14,8 @@ pub const TILE_PX: usize = 128;
 /// Cache / draw capacity: map viewport (~5×4) plus one-tile margin while dragging.
 pub const SLOT_COUNT: usize = 48;
 pub const QUEUE_CAP: usize = 48;
-pub const MIN_SPINNER_FRAMES: u16 = 20;
-pub const ARRIVAL_FRAMES: u16 = 15;
+pub const MIN_SPINNER_FRAMES: u16 = 5;
+pub const ARRIVAL_FRAMES: u16 = 10;
 
 /// Map viewport size in screen pixels (matches draw.MAP_*).
 pub const VIEW_W: i32 = 640;
