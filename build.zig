@@ -36,7 +36,7 @@ pub fn build(b: *std.Build) void {
     const run_cmd = b.addRunArtifact(exe);
     run_cmd.step.dependOn(b.getInstallStep());
     if (b.args) |args| run_cmd.addArgs(args);
-    const run_step = b.step("run", "Run the tile-fetch visualiser (harness-compatible)");
+    const run_step = b.step("run", "Run the OpenStreetMap viewer (harness-compatible)");
     run_step.dependOn(&run_cmd.step);
 
     const build_native_step = b.step("build-native", "Compile the native executable only");

@@ -1,20 +1,21 @@
-# tile fetch visualiser
+# OpenStreetMap ビューアー
 
 ![連続ズーム 14→15](docs/zoom.gif)
 
-[kngn](https://github.com/gamako/kngn) 上のアプリ。主役は**地図そのものではなく取得の様子**だが、
-中身は HTTPS 経由の **実 OpenStreetMap ラスタタイル**。
+[kngn](https://github.com/gamako/kngn) 上の小さな
+[OpenStreetMap](https://www.openstreetmap.org/) ラスタ地図ビューアー。
+パンと連続ズームができ、HTTPS でタイルを取りつつ直列 FIFO キューを画面に出して
+取得の流れも見える。
 
-[English README](README.md) · [docs](docs/index.md) · [連続ズーム技術解説](docs/continuous-zoom.ja.html)
+[English](README.md) · [docs](docs/index.md) · [連続ズーム](docs/continuous-zoom.ja.html)
 
-初期表示: **新札幌駅**付近（約 141.47°E, 43.04°N）、ズーム 14。
-ドラッグでパン、ホイールで少数ズーム（整数 z のあいだはタイルが伸びる。キーパッド +/- は ±1）。
+地図データ © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors.
 
 ## 操作
 
 | 入力 | 効果 |
 |---|---|
-| 地図上ドラッグ | スムーズパン |
+| 地図上ドラッグ | パン |
 | スクロールホイール | カーソル中心の少数ズーム（約 1/4 段） |
 | キーパッド +/- | 中央基準で ±1 |
 | 矢印キー | タイル1枚分ずらす |
@@ -24,7 +25,7 @@
 
 ```bash
 cd kngn-map-client
-direnv exec ../kngn zig build run          # 既定は HTTPS
+direnv exec ../kngn zig build run          # 既定は HTTPS タイル
 direnv exec ../kngn zig build gate
 ```
 
@@ -42,18 +43,17 @@ MAP_CLIENT_MODE=https MAP_CLIENT_CACHE=.tile-cache \
 
 ## レイアウト（780×600）
 
-- 連続カメラの **640×512** 地図ビュー（少数ズーム対応）
+- 少数ズーム対応の **640×512** 地図ビュー
 - FIFO キュー帯とカウンタ（needed / queued / inflight / ready / failed、lon/lat/zoom/demand）
-- `(c) OpenStreetMap` 表示
+- UI 上の OSM 帰属表示
 
-取得は**厳格な直列 FIFO**のままなので、要求順が画面で追いやすい。
+取得は**厳格な直列 FIFO**のままなので、要求順が追いやすい。
 
-## 連続ズーム（要約）
+## 連続ズーム
 
-- カメラズームは `f64`。OSM 取得は整数の **demand** z（段の途中は `ceil`）。
-- 近い整数 z の ready タイルは残し、stretch blit で下地にする。
-- demand z の待ちスピナーは下地を消さずに重ねる。
-- 需要外になったキューはネットワークに出る前に落とす。
+カメラズームは連続（`f64`）。OSM のタイル `z` は整数のまま。
+近い z の ready を stretch して下地にし、demand z の待ちスピナーを重ね、
+需要外のキューは通信前に落とす。
 
 詳細: [docs/continuous-zoom.ja.html](docs/continuous-zoom.ja.html)。
 

@@ -299,7 +299,7 @@ fn drawCounters(pixels: []u32, fb_w: u32, fb_h: u32, world: *const tiles.World) 
     y += 14;
     drawTinyText(pixels, fb_w, fb_h, COUNTER_X, y, "ESC quit", TEXT);
     y += 14;
-    drawTinyText(pixels, fb_w, fb_h, COUNTER_X, y, "Shin-Sapporo", TEXT);
+    drawTinyText(pixels, fb_w, fb_h, COUNTER_X, y, "OSM raster", TEXT);
     _ = geo.SHIN_SAPPORO_LON;
 }
 

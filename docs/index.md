@@ -1,6 +1,6 @@
 # docs/
 
-Screenshots and notes for the tile-fetch visualiser.
+Screenshots and notes for the OpenStreetMap viewer.
 
 ## Animation
 

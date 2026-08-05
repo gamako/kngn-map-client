@@ -1,23 +1,22 @@
-# tile fetch visualiser
+# OpenStreetMap viewer
 
 ![Fractional zoom 14→15](docs/zoom.gif)
 
-A [kngn](https://github.com/gamako/kngn) app whose subject is **the fetching**, not
-the map — but the payload is **real OpenStreetMap raster tiles** over HTTPS.
+A small [OpenStreetMap](https://www.openstreetmap.org/) raster map viewer built on
+[kngn](https://github.com/gamako/kngn). Pan and zoom continuously; tiles load over
+HTTPS with a visible serial FIFO queue so you can watch the fetch pipeline.
 
-[日本語 README](README.ja.md) · [docs](docs/index.md) · [continuous zoom (tech)](docs/continuous-zoom.html)
+[日本語](README.ja.md) · [docs](docs/index.md) · [continuous zoom](docs/continuous-zoom.html)
 
-Initial view: **Shin-Sapporo Station** (~141.47°E, 43.04°N) at zoom 14.
-Drag to pan; scroll for fractional zoom (tiles stretch between integer levels;
-keypad +/- for ±1).
+Map data © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors.
 
 ## Controls
 
 | Input | Effect |
 |---|---|
-| Mouse drag (on map) | smooth pan |
-| Scroll wheel | fractional zoom about cursor (~¼ level / notch) |
-| Keypad +/- | zoom ±1 about centre |
+| Drag on the map | pan |
+| Scroll wheel | fractional zoom about the cursor (~¼ level / notch) |
+| Keypad +/- | zoom ±1 about the centre |
 | Arrow keys | nudge by one tile |
 | Esc | quit |
 
@@ -25,7 +24,7 @@ keypad +/- for ±1).
 
 ```bash
 cd kngn-map-client
-direnv exec ../kngn zig build run          # HTTPS by default
+direnv exec ../kngn zig build run          # HTTPS tiles by default
 direnv exec ../kngn zig build gate
 ```
 
@@ -43,18 +42,17 @@ MAP_CLIENT_MODE=https MAP_CLIENT_CACHE=.tile-cache \
 
 ## Layout (780×600)
 
-- Continuous **640×512** map viewport (fractional zoom; tiles stretch between integer levels)
+- **640×512** map viewport with fractional zoom (tiles stretch between integer levels)
 - FIFO queue strip + counters (needed / queued / inflight / ready / failed, lon/lat/zoom/demand)
-- `(c) OpenStreetMap` attribution
+- OSM attribution in the UI
 
-Fetch remains **strictly serial FIFO** so the request order stays watchable.
+Fetch is **strictly serial FIFO** so request order stays easy to follow.
 
-## Continuous zoom (summary)
+## Continuous zoom
 
-- Camera zoom is `f64`; OSM fetches stay on integer **demand** zoom (`ceil` while between levels).
-- Ready tiles from nearby integer zooms are retained and stretch-blitted as underlay.
-- Demand-z wait spinners draw on top without wiping that underlay.
-- Queue entries that leave the demand set are pruned before they hit the network.
+Camera zoom is continuous (`f64`); OSM still serves integer tile `z`. Ready tiles from
+nearby levels stretch as underlay, demand-z wait spinners draw on top, and obsolete
+queue entries are dropped before they hit the network.
 
 Details: [docs/continuous-zoom.html](docs/continuous-zoom.html).
 

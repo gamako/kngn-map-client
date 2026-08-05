@@ -1,7 +1,4 @@
-//! Tile-fetch visualiser — real OSM tiles, serial FIFO, smooth pan/zoom.
-//!
-//! Hot path: per frame clipped tile blits + HUD. Network/PNG on a worker.
-//! Initial view: Shin-Sapporo Station at zoom 14.
+//! OpenStreetMap viewer — real OSM tiles, serial FIFO, smooth pan/zoom.
 
 const std = @import("std");
 const kit = @import("kit");
@@ -15,7 +12,7 @@ const App = struct {
     pub const window = .{
         .w = draw.WIN_W,
         .h = draw.WIN_H,
-        .title = "tile fetch visualiser",
+        .title = "OpenStreetMap viewer",
     };
 
     gpa: std.mem.Allocator,

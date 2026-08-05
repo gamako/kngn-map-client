@@ -9,7 +9,7 @@ const png_tile = @import("png_tile.zig");
 
 pub const Mode = enum { fake, https };
 
-pub const USER_AGENT = "kngn-map-client/0.1 (tile-fetch visualiser; https://github.com/gamako/kngn)";
+pub const USER_AGENT = "kngn-map-client/0.1 (OpenStreetMap viewer; https://github.com/gamako/kngn)";
 /// OpenStreetMap raster tiles. Attribution required: © OpenStreetMap contributors.
 pub const TILE_URL_FMT = "https://tile.openstreetmap.org/{d}/{d}/{d}.png";
 pub const ATTRIBUTION = "© OpenStreetMap contributors";
