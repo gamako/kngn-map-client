@@ -1,0 +1,31 @@
+# Headless smoke: queue drains serially under the manual clock.
+digest capabilities
+digest tiles
+step 1
+digest tiles
+# One tile: 20 spinner + 15 arrival. Midway should show inflight or arriving.
+step 25
+digest tiles
+snapshot fb after_one.png
+# Settle the initial six in-frame tiles (6 × ~35 frames + headroom).
+step 250
+digest tiles
+expect tiles ready=6
+snapshot fb settled.png
+# Pan east: new demand appears on the newly entered frame column.
+action pan 1 0
+digest tiles
+step 1
+digest tiles
+snapshot fb after_pan.png
+step 80
+digest tiles
+snapshot fb after_pan_progress.png
+# Arm a fault, then create demand so the next fetch fails.
+action pan 1 0
+action fault
+step 25
+digest tiles
+expect tiles contains failed=1
+snapshot fb failed.png
+quit

@@ -1,0 +1,20 @@
+# Shin-Sapporo centred continuous map — warm cache then settle.
+digest tiles
+expect tiles contains zoom=14
+expect tiles contains lat=43
+step 1
+digest tiles
+step 1200
+digest tiles
+expect tiles ready>0
+snapshot fb shin_sapporo.png
+action pan_px -80 0
+step 200
+digest tiles
+snapshot fb shin_sapporo_pan.png
+action zoom 1
+step 400
+digest tiles
+expect tiles contains zoom=15
+snapshot fb shin_sapporo_zoom.png
+quit

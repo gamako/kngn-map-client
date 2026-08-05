@@ -1,0 +1,7 @@
+.zig-cache/
+zig-out/
+.tile-cache/
+*.o
+*.a
+# Accidental harness dumps in the project root (scripts write under KNGN_HARNESS_OUT).
+/*.png

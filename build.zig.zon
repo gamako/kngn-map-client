@@ -1,0 +1,21 @@
+.{
+    .name = .kngn_map_client,
+    .version = "0.0.1",
+    .fingerprint = 0x35b0c7be8fcdf0a1,
+    .minimum_zig_version = "0.16.0",
+    .dependencies = .{
+        .kngn = .{
+            .path = "../kngn",
+        },
+    },
+    .paths = .{
+        "build.zig",
+        "build.zig.zon",
+        "src",
+        "build_helpers",
+        "scripts",
+        "LICENSE",
+        "README.md",
+        "PLAN_tile_fetch_visualiser.md",
+    },
+}
