@@ -1,5 +1,7 @@
 # tile fetch visualiser
 
+![連続ズーム 14→15](docs/zoom.gif)
+
 [kngn](https://github.com/gamako/kngn) 上のアプリ。主役は**地図そのものではなく取得の様子**だが、
 中身は HTTPS 経由の **実 OpenStreetMap ラスタタイル**。
 
@@ -7,8 +9,6 @@
 
 初期表示: **新札幌駅**付近（約 141.47°E, 43.04°N）、ズーム 14。
 ドラッグでパン、ホイールで少数ズーム（整数 z のあいだはタイルが伸びる。キーパッド +/- は ±1）。
-
-![連続ズーム](docs/zoom.gif)
 
 ## 操作
 

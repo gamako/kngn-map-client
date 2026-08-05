@@ -1,5 +1,7 @@
 # tile fetch visualiser
 
+![Fractional zoom 14→15](docs/zoom.gif)
+
 A [kngn](https://github.com/gamako/kngn) app whose subject is **the fetching**, not
 the map — but the payload is **real OpenStreetMap raster tiles** over HTTPS.
 
@@ -8,8 +10,6 @@ the map — but the payload is **real OpenStreetMap raster tiles** over HTTPS.
 Initial view: **Shin-Sapporo Station** (~141.47°E, 43.04°N) at zoom 14.
 Drag to pan; scroll for fractional zoom (tiles stretch between integer levels;
 keypad +/- for ±1).
-
-![Fractional zoom](docs/zoom.gif)
 
 ## Controls
 
